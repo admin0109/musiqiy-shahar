@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio-Architect: Soundwave City</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+        body {
+            background-color: #03001e;
+            overflow: hidden;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        .neon-glow {
+            text-shadow: 0 0 10px rgba(244, 63, 94, 0.7), 0 0 20px rgba(244, 63, 94, 0.5);
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+    </style>
+</head>
+<body class="text-slate-200 h-screen w-screen relative flex flex-col justify-between p-6">
+
+    <canvas id="visualizerCanvas" class="absolute inset-0 w-full h-full z-0"></canvas>
+
+    <header class="z-10 flex justify-between items-center glass-panel p-4 rounded-xl shadow-2xl">
+        <div>
+            <h1 class="text-2xl md:text-3xl font-extrabold tracking-wider text-rose-500 neon-glow">AUDIO-ARCHITECT</h1>
+            <p class="text-xs text-cyan-400 font-mono mt-1">⚡ Smooth Physics Vanilla JS Soundwave Engine v1.2</p>
+        </div>
+        <div id="statusIndicator" class="flex items-center gap-2 px-3 py-1 bg-slate-900/80 rounded-full border border-cyan-500/30 text-xs text-cyan-400">
+            <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span> Tizim Tayyor
+        </div>
+    </header>
+
+    <main id="uploadPrompt" class="z-10 flex flex-col items-center justify-center text-center flex-grow transition-all duration-700 transform scale-100">
+        <div class="glass-panel p-8 rounded-2xl max-w-md border-rose-500/20 shadow-2xl shadow-rose-950/20">
+            <div class="w-16 h-16 bg-rose-500/10 text-rose-500 rounded-full flex items-center justify-center mx-auto mb-4 border border-rose-500/30 text-2xl animate-bounce">
+                🎵
+            </div>
+            <h2 class="text-xl font-bold mb-2 text-white">Shaharni Jonlantirish uchun Musiqa Yuklang</h2>
+            <p class="text-sm text-slate-400 mb-6">Har qanday MP3 formatidagi sevimli qo'shig'ingizni yuklang. JavaScript algoritmi uni real vaqtda tahlil qilib, raqsga tushuvchi kiber-shahar quradi.</p>
+            
+            <label class="cursor-pointer bg-gradient-to-r from-rose-500 to-purple-600 hover:from-rose-600 hover:to-purple-700 text-white font-bold py-3 px-6 rounded-xl transition-all duration-300 shadow-lg shadow-rose-500/30 inline-block">
+                Musiqa Tanlash (MP3)
+                <input type="file" id="audioFile" accept="audio/*" class="hidden">
+            </label>
+        </div>
+    </main>
+
+    <footer class="z-10 glass-panel p-4 rounded-xl flex flex-col md:flex-row gap-4 items-center justify-between shadow-2xl border-cyan-500/10">
+        <div class="flex items-center gap-4 w-full md:w-auto">
+            <button id="playBtn" disabled class="bg-slate-800 text-slate-600 p-3 rounded-xl font-bold transition-all duration-300 shadow-md cursor-not-allowed">
+                ▶ PLAY
+            </button>
+            <div>
+                <div id="trackName" class="text-sm font-bold text-white max-w-[200px] md:max-w-[300px] truncate">Musiqa yuklanmagan...</div>
+                <div class="text-xs text-slate-400" id="audioTime">00:00 / 00:00</div>
+            </div>
+        </div>
+
+        <div class="flex gap-6 text-xs font-mono w-full md:w-auto justify-end">
+            <div class="flex flex-col items-center">
+                <span class="text-rose-400 font-bold" id="bassValue">0</span>
+                <span class="text-slate-500">BASS</span>
+            </div>
+            <div class="flex flex-col items-center">
+                <span class="text-purple-400 font-bold" id="midValue">0</span>
+                <span class="text-slate-500">MID</span>
+            </div>
+            <div class="flex flex-col items-center">
+                <span class="text-cyan-400 font-bold" id="trebleValue">0</span>
+                <span class="text-slate-500">TREBLE</span>
+            </div>
+        </div>
+    </footer>
+
+    <audio id="mainAudio"></audio>
+
+    <script>
+        const audioFile = document.getElementById('audioFile');
+        const mainAudio = document.getElementById('mainAudio');
+        const playBtn = document.getElementById('playBtn');
+        const trackName = document.getElementById('trackName');
+        const audioTime = document.getElementById('audioTime');
+        const uploadPrompt = document.getElementById('uploadPrompt');
+        const statusIndicator = document.getElementById('statusIndicator');
+        
+        const bassValue = document.getElementById('bassValue');
+        const midValue = document.getElementById('midValue');
+        const trebleValue = document.getElementById('trebleValue');
+
+        const canvas = document.getElementById('visualizerCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        let audioCtx;
+        let audioSource;
+        let analyser;
+        let bufferLength = 64; // Visualizer chiroyli chiqishi uchun optimallashgan bino soni
+        let dataArray = new Uint8Array(bufferLength);
+        let smoothDataArray = new Array(bufferLength).fill(0);
+        let isCtxSetup = false;
+        let isMusicLoaded = false; // Musiqa yuklanganini tekshirish flagi
+        let raindrops = [];
+
+        // Musiqa yuklanganda sodir bo'ladigan jarayon
+        audioFile.addEventListener('change', function() {
+            const file = this.files[0];
+            if (file) {
+                trackName.textContent = file.name;
+                const url = URL.createObjectURL(file);
+                mainAudio.src = url;
+                
+                // Elementlarni va vizualizatsiyani aktivlashtirish
+                isMusicLoaded = true;
+                playBtn.disabled = false;
+                playBtn.className = "bg-cyan-500 hover:bg-cyan-600 text-slate-950 p-3 rounded-xl font-bold transition-all duration-300 shadow-md shadow-cyan-500/20 cursor-pointer";
+                
+                // O'rtadagi yuklash oynasini daxshatli va silliq effekt bilan yo'qotish
+                uploadPrompt.classList.add('opacity-0', 'scale-95', 'pointer-events-none');
+                setTimeout(() => {
+                    uploadPrompt.style.display = 'none';
+                }, 700);
+
+                statusIndicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> Musiqa Yuklandi`;
+                statusIndicator.className = "flex items-center gap-2 px-3 py-1 bg-slate-900/80 rounded-full border border-amber-500/30 text-xs text-amber-400";
+            }
+        });
+
+        function setupAudioEngine() {
+            if (isCtxSetup) return;
+
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            audioSource = audioCtx.createMediaElementSource(mainAudio);
+            analyser = audioCtx.createAnalyser();
+
+            audioSource.connect(analyser);
+            analyser.connect(audioCtx.destination);
+
+            analyser.fftSize = 128; // 64 ta bino uchun eng ideal tahlil o'lchami
+            bufferLength = analyser.frequencyBinCount;
+            dataArray = new Uint8Array(bufferLength);
+            smoothDataArray = new Array(bufferLength).fill(0);
+
+            isCtxSetup = true;
+        }
+
+        // Play / Pause tugmasi boshqaruvi
+        playBtn.addEventListener('click', () => {
+            if(!isMusicLoaded) return;
+            setupAudioEngine();
+
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+
+            if (mainAudio.paused) {
+                mainAudio.play();
+                playBtn.textContent = '⏸ PAUSE';
+                playBtn.className = "bg-rose-500 hover:bg-rose-600 text-white p-3 rounded-xl font-bold transition-all duration-300 shadow-md shadow-rose-500/20 cursor-pointer";
+                statusIndicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span> Ritm Tahlil Qilinmoqda...`;
+                statusIndicator.className = "flex items-center gap-2 px-3 py-1 bg-slate-900/80 rounded-full border border-emerald-500/30 text-xs text-emerald-400";
+            } else {
+                mainAudio.pause();
+                playBtn.textContent = '▶ PLAY';
+                playBtn.className = "bg-cyan-500 hover:bg-cyan-600 text-slate-950 p-3 rounded-xl font-bold transition-all duration-300 shadow-md shadow-cyan-500/20 cursor-pointer";
+                statusIndicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-cyan-400"></span> To'xtatildi`;
+                statusIndicator.className = "flex items-center gap-2 px-3 py-1 bg-slate-900/80 rounded-full border border-cyan-500/30 text-xs text-cyan-400";
+            }
+        });
+
+        mainAudio.addEventListener('timeupdate', () => {
+            const currentMin = Math.floor(mainAudio.currentTime / 60).toString().padStart(2, '0');
+            const currentSec = Math.floor(mainAudio.currentTime % 60).toString().padStart(2, '0');
+            const totalMin = Math.floor(mainAudio.duration / 60 || 0).toString().padStart(2, '0');
+            const totalSec = Math.floor(mainAudio.duration % 60 || 0).toString().padStart(2, '0');
+            audioTime.textContent = `${currentMin}:${currentSec} / ${totalMin}:${totalSec}`;
+        });
+
+        // JONLI RENDER ENGINI (60 FPS)
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Canvasni tozalash va har bir kadrda yengil iz qoldirish (Motion Blur)
+            ctx.fillStyle = 'rgba(3, 0, 30, 0.2)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 1. GRAVITATSIYA VA CHASTOTA DATA ANALIZI
+            if (isCtxSetup && !mainAudio.paused) {
+                analyser.getByteFrequencyData(dataArray);
+                for (let i = 0; i < bufferLength; i++) {
+                    // Agar yangi qiymat baland bo'lsa darhol ko'tariladi, past bo'lsa silliq tushadi
+                    if (dataArray[i] > smoothDataArray[i]) {
+                        smoothDataArray[i] = dataArray[i];
+                    } else {
+                        smoothDataArray[i] *= 0.92; // Damping (Gravitatsiya koeffitsiyenti)
+                    }
+                }
+            } else {
+                // Musiqa to'xtaganda barcha binolarni silliq ravishda 0 ga tushirish algoritmi
+                for (let i = 0; i < bufferLength; i++) {
+                    smoothDataArray[i] *= 0.92;
+                    if (smoothDataArray[i] < 0.1) smoothDataArray[i] = 0;
+                }
+            }
+
+            // UI chastota paneli qiymatlarini hisoblash
+            let bass = 0, mid = 0, treble = 0;
+            for (let i = 0; i < bufferLength; i++) {
+                if (i < bufferLength * 0.2) bass += smoothDataArray[i];
+                else if (i < bufferLength * 0.6) mid += smoothDataArray[i];
+                else treble += smoothDataArray[i];
+            }
+            bass = Math.floor(bass / (bufferLength * 0.2 || 1));
+            mid = Math.floor(mid / (bufferLength * 0.4 || 1));
+            treble = Math.floor(treble / (bufferLength * 0.4 || 1));
+
+            bassValue.textContent = bass;
+            midValue.textContent = mid;
+            trebleValue.textContent = treble;
+
+            // 2. NEON YOMG'IR GENERATORI (FAQAT MUSIQA CHALAYOTGANDA VA TREBLE YUQORI BO'LGANDA)
+            if (treble > 40 && raindrops.length < 120 && isCtxSetup && !mainAudio.paused) {
+                const dropCount = Math.floor(treble / 30);
+                for (let d = 0; d < dropCount; d++) {
+                    raindrops.push({
+                        x: Math.random() * canvas.width,
+                        y: 0,
+                        speed: Math.random() * 4 + 6 + (treble / 20),
+                        length: Math.random() * 15 + 10,
+                        color: `hsla(${180 + Math.random() * 60}, 100%, 70%, 0.6)`
+                    });
+                }
+            }
+
+            // Yomg'irlar pause bo'lganda ham havoda qotmaydi, oxirigacha yog'ib tugaydi
+            for (let i = raindrops.length - 1; i >= 0; i--) {
+                let r = raindrops[i];
+                ctx.beginPath();
+                ctx.strokeStyle = r.color;
+                ctx.lineWidth = 1.5;
+                ctx.moveTo(r.x, r.y);
+                ctx.lineTo(r.x, r.y + r.length);
+                ctx.stroke();
+
+                r.y += r.speed;
+                if (r.y > canvas.height) raindrops.splice(i, 1);
+            }
+
+            // 3. RAQSGA TUSHUVCHI KIBER SHAHARNI CHIZISH
+            // Agar musiqa yuklanmagan bo'lsa, shahar sokin tumanli ufq chizig'i ko'rinishida bo'ladi
+            const barWidth = (canvas.width / bufferLength);
+            let x = 0;
+
+            for (let i = 0; i < bufferLength; i++) {
+                let value = smoothDataArray[i];
+                let multiplier = i < bufferLength * 0.2 ? 2.5 : 1.6; // Bass binolarini balandroq qilish
+                let barHeight = (value * multiplier) * (canvas.height / 350);
+                
+                // Sokin holatdagi minimal bino o'lchami (12px)
+                if (barHeight < 12) barHeight = 12; 
+
+                // Rang transformatsiyasi (Pushti -> Binafsha -> Neon Moviy)
+                let hue = (i / bufferLength) * 100 + 280; 
+                if (i < bufferLength * 0.2) hue = 345; // Bass uchun sof neon Rose rang
+
+                // Binoning korpus qismi (Dinamik Gradiyent)
+                let gradient = ctx.createLinearGradient(x, canvas.height, x, canvas.height - barHeight);
+                gradient.addColorStop(0, `hsla(${hue}, 90%, 15%, 0.85)`);
+                gradient.addColorStop(0.5, `hsla(${hue}, 95%, 35%, 0.75)`);
+                gradient.addColorStop(1, `hsla(${hue}, 100%, 55%, 0.95)`);
+
+                ctx.fillStyle = gradient;
+                ctx.fillRect(x, canvas.height - barHeight, barWidth - 3, barHeight);
+
+                // Binoning neon nuri (Tom qismi)
+                ctx.fillStyle = `hsla(${hue}, 100%, 75%, 1)`;
+                ctx.fillRect(x, canvas.height - barHeight, barWidth - 3, 3);
+
+                // Kiber Oynalar/Derazalar (Faqat bino o'ssa miltillaydi)
+                if (barHeight > 50) {
+                    let windowRows = Math.floor(barHeight / 18);
+                    let windowCols = Math.floor(barWidth / 8);
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+                    
+                    for (let r = 1; r < windowRows; r++) {
+                        for (let c = 1; c < windowCols; c++) {
+                            let speedFactor = mainAudio.paused ? 0.001 : 0.015;
+                            if (Math.sin(i + r + c + performance.now() * speedFactor) > 0.4) {
+                                ctx.fillStyle = `hsla(${hue + 30}, 100%, 80%, 0.55)`;
+                                ctx.fillRect(x + (c * 6), canvas.height - barHeight + (r * 14), 2.5, 3.5);
+                            }
+                        }
+                    }
+                }
+                x += barWidth;
+            }
+
+            // Bass urilganda ekranning daxshatli silkiniş (Flash) effekti
+            if (bass > 200 && !mainAudio.paused) {
+                ctx.fillStyle = 'rgba(244, 63, 94, 0.05)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+        }
+
+        // Dvigatelni sahifa ochilishi bilan fonda ishga tushiramiz
+        animate();
+    </script>
+</body>
+</html>
